@@ -83,9 +83,7 @@ hero:
     - theme: alt
       text: Read the Overview
       link: /overview/
-    - theme: alt
-      text: View on GitHub
-      link: https://github.com/crmne/mxc
+    - star: true
 features:
   - icon: 📂
     title: Only the files you grant
