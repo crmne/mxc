@@ -60,6 +60,20 @@ module MXC
       assert_equal [library], files
     end
 
+    def test_resolves_homebrew_node_transitive_libraries_with_a_bare_loader_path
+      node = file('Cellar/node/26/bin/node')
+      delegate = file('Cellar/abseil/lib/libabsl_throw_delegate.dylib')
+      logging = file('Cellar/abseil/lib/libabsl_raw_logging_internal.dylib')
+      load_commands = {
+        node => { libraries: [delegate] },
+        delegate => { libraries: ['@rpath/libabsl_raw_logging_internal.dylib'], rpaths: ['@loader_path'] }
+      }
+
+      files = with_otool(load_commands) { Libraries.files([node]) }
+
+      assert_equal [delegate, logging], files
+    end
+
     def test_finds_nothing_where_libraries_cannot_be_listed
       program = file('bin/tool')
 

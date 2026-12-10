@@ -15,7 +15,7 @@ module MXC
     OTOOL = '/usr/bin/otool'
     XCODE_SELECT = '/usr/bin/xcode-select'
     SYSTEM = %w[/usr/lib/ /System/ /Library/].freeze
-    TOKEN = %r{\A@(loader_path|executable_path|rpath)/}
+    TOKEN = %r{\A@(loader_path|executable_path|rpath)(?:/|\z)}
 
     @links = {}
     @lock = Mutex.new
