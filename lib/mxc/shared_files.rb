@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'find'
-
 module MXC
   # What a Linux sandbox shares from the host without being asked, and the check that
   # none of it is private to the user who runs the sandbox.
@@ -41,7 +39,7 @@ module MXC
     def private_files(root = ETC)
       return [] unless root
 
-      etc_entries(root).flat_map { |entry| private_files_in(entry) }.uniq
+      etc_entries(root).flat_map { |entry| PrivateFiles.within(entry) }.uniq
     end
 
     # Returns the private files in the system trees. The trees come from the image or
@@ -50,8 +48,8 @@ module MXC
     # time, is walked on every call.
     def system_private_files(trees = SYSTEM_TREES, mountinfo: MOUNTINFO)
       roots = trees.select { |tree| File.directory?(tree) }.map { |tree| File.realpath(tree) }.uniq
-      scanned = roots.flat_map { |root| @lock.synchronize { @system_scan[root] ||= private_files_in(root).freeze } }
-      (scanned + mounts_beneath(roots, mountinfo).flat_map { |mount| private_files_in(mount) }).uniq
+      scanned = roots.flat_map { |root| @lock.synchronize { @system_scan[root] ||= PrivateFiles.within(root).freeze } }
+      (scanned + PrivateFiles.mounts_beneath(roots, mountinfo).flat_map { |mount| PrivateFiles.within(mount) }).uniq
     end
 
     # Returns an UnsupportedError naming the private files a sandbox would share, or
@@ -60,13 +58,25 @@ module MXC
     # for nothing.
     def problem(root = ETC, trees: SYSTEM_TREES, denied: [], mountinfo: MOUNTINFO)
       found = (private_files(root) + system_private_files(trees, mountinfo:)).uniq
-      found.reject! { |path| denied.any? { |hidden| path == hidden || path.start_with?("#{hidden.chomp('/')}/") } }
+      hidden = denied.flat_map { |path| [path, real(path)] }.compact.uniq
+      found.reject! { |path| hidden.any? { |denied_path| beneath?(path, denied_path) } }
       return if found.empty?
 
       shown = found.first(SHOWN).join(', ')
       shown += " and #{found.size - SHOWN} more" if found.size > SHOWN
       UnsupportedError.new("A sandbox would share files that only this user can read: #{shown}",
                            code: :private_files_shared, remediation: REMEDIATION)
+    end
+
+    def beneath?(path, parent)
+      path == parent || path.start_with?("#{parent.chomp('/')}/")
+    end
+
+    # A denied path as the system trees spell it, which is with symlinks resolved.
+    def real(path)
+      File.realpath(path)
+    rescue SystemCallError
+      nil
     end
 
     def forget
@@ -131,33 +141,6 @@ module MXC
     def matches?(pattern, name)
       prefix, suffix = pattern.split('*', 2)
       name.length > prefix.length + suffix.length && name.start_with?(prefix) && name.end_with?(suffix)
-    end
-
-    # Mount points strictly beneath one of +roots+, from mountinfo's fifth field.
-    def mounts_beneath(roots, mountinfo)
-      File.foreach(mountinfo).filter_map do |line|
-        point = line.split[4]&.gsub(/\\([0-7]{3})/) { Regexp.last_match(1).to_i(8).chr }
-        point if point && roots.any? { |root| point.start_with?("#{root}/") }
-      end.uniq
-    rescue SystemCallError
-      []
-    end
-
-    def private_files_in(entry)
-      found = []
-      Find.find(entry) do |path|
-        stat = File.lstat(path)
-        Find.prune if stat.directory? && !(File.readable?(path) && File.executable?(path))
-        found << path if private?(path, stat)
-      rescue SystemCallError
-        Find.prune
-      end
-      found
-    end
-
-    # A regular file this user can read and other users cannot.
-    def private?(path, stat)
-      stat.file? && stat.mode.nobits?(0o004) && File.readable?(path)
     end
   end
 end

@@ -67,8 +67,10 @@ module MXC
     end
 
     def test_a_system_tree_is_walked_once_and_a_mount_beneath_it_every_time
-      tree = File.join(@etc, 'usr-share')
       write 'usr-share/app/key.json', 0o600
+      # Trees are compared by their real paths, as /lib is /usr/lib on merged-usr
+      # systems and macOS's temporary directory is under /private.
+      tree = File.realpath(File.join(@etc, 'usr-share'))
       write 'usr-share/fonts/font.ttf', 0o644
       write 'usr-share/secrets/token', 0o644
       mountinfo = File.join(@etc, 'mountinfo')
@@ -88,6 +90,7 @@ module MXC
     end
 
     def test_a_denied_path_hides_what_would_stop_the_run
+      # Not resolved: a denied path names the file however the caller spells it.
       tree = File.join(@etc, 'usr-lib')
       write 'usr-lib/app/key.json', 0o600
       mountinfo = File.join(@etc, 'none')
