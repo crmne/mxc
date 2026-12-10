@@ -101,7 +101,7 @@ Bubblewrap can bind the container's `/proc` instead of mounting a new one (`--ro
 
 The cost:
 
-* The sandbox lists the container's processes and can read their command lines (14 processes in our test, including the worker). That includes other sandboxes running at the same time: the script each was given and the names of the files passed to it. A fresh `/proc` (option A) is the only way to hide them. `hidepid` does not help, because it cannot be set on a bind and does not hide a user's own processes.
+* The sandbox lists the container's processes and can read their command lines (14 processes in our test, including the worker). That includes other sandboxes running at the same time: the script each was given and the names of the files passed to it. It cannot signal them: the sandbox still has its own PID namespace, so `kill` finds none of their pids, and `kill 1` reaches the sandbox's own first process, not the container's that `/proc/1` shows. A fresh `/proc` (option A) is the only way to hide them. `hidepid` does not help, because it cannot be set on a bind and does not hide a user's own processes.
 * It cannot read those processes' environments (`/proc/<pid>/environ`: `Permission denied`), because reading them takes a capability in their user namespace, and the sandbox has its own user namespace and no capabilities. It cannot signal them, because they are outside its pid namespace.
 * `/proc/self` points at the container-level pid, so it no longer matches `getpid()`. Programs that build `/proc/<getpid()>/...` paths read the wrong process. Python `subprocess` and `multiprocessing` worked.
 * Dropping `--unshare-pid` as well makes the pid view consistent but lets sandboxed code `kill` the worker. We measured that, and do not recommend it.
