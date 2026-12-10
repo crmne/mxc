@@ -604,6 +604,16 @@ impl Process {
 fn init(ruby: &Ruby) -> Result<(), Error> {
     let mxc = ruby.define_module("MXC")?;
     let native = mxc.define_module("Native")?;
+    // Read from the library, so the gem cannot be built against an mxc-sdk
+    // whose Linux sandboxes share the whole of /etc.
+    native.const_set(
+        "SHARED_ETC",
+        ruby.ary_from_iter(
+            mxc_sdk::mxc_common::etc_allowlist::ETC_ALLOWLIST
+                .iter()
+                .copied(),
+        ),
+    )?;
     native.define_singleton_method("backends", function!(backends, 0))?;
     native.define_singleton_method("run", function!(run, 2))?;
     native.define_singleton_method("spawn", function!(spawn, 2))?;

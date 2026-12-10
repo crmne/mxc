@@ -7,6 +7,7 @@ description: Control what a sandboxed command can read, write, and reach, which 
 After reading this guide, you will know:
 
 * What a sandbox can see by default, and how to grant and hide paths.
+* Why secrets must never sit in a path a sandbox shares.
 * How to give a command no network, any network, or a list of allowed hosts.
 * What host allow-lists need from the machine, and where they stop protecting you.
 * How to set the environment, working directory, timeout, and backend.
@@ -28,7 +29,59 @@ Setters return the sandbox, so they chain. Passing `nil` resets a setting to its
 
 ## Filesystem
 
-A new sandbox sees the system's programs and libraries (`/usr`, `/etc`, and similar) read-only, and nothing else from your machine: no home directory, no project, no other users' files. On Linux it also gets an empty private `/tmp`. On macOS there is no writable temporary directory, so give the command a writable one and point `TMPDIR` at it with `env`.
+A sandbox runs as the user who starts it, so it can read every file that user can read in the paths it shares. File permissions do not keep it out of your own files. Never keep a secret in a path a sandbox shares: not in `readable` or `writable` paths, and not in the system paths below.
+{: .warning }
+
+A new sandbox shares read-only what programs need to start, and nothing else from your machine: no home directory, no project, no other users' files.
+
+On Linux, that is:
+
+* The system's programs and libraries: `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/usr/bin`, `/usr/sbin`, `/usr/lib`, `/usr/lib32`, `/usr/lib64`, `/usr/libexec`, and `/usr/share`. `/usr/local` is not among them.
+* These files and directories under `/etc`, where they exist, and nothing else there:
+
+  | Entries | Why |
+  | --- | --- |
+  | `ld.so.cache`, `ld.so.conf`, `ld.so.conf.d` | Finding shared libraries |
+  | `passwd`, `group` | User and group names. Password hashes are in `shadow`, which is not shared |
+  | `nsswitch.conf`, `host.conf`, `gai.conf`, `hosts`, `resolv.conf`, `hostname`, `protocols`, `services` | Looking up names, addresses, and ports |
+  | `localtime`, `timezone`, `locale.alias`, `locale.conf`, `default/locale` | Time zone and locale |
+  | `ssl/certs`, `ssl/cert.pem`, `ssl/openssl.cnf`, `ssl/ct_log_list.cnf`, `ca-certificates`, `ca-certificates.conf`, `pki/ca-trust`, `pki/java`, `pki/tls/certs`, `pki/tls/cert.pem`, `pki/tls/openssl.cnf`, `pki/tls/ct_log_list.cnf`, `crypto-policies`, `gnutls` | Checking TLS certificates. Private keys in `ssl/private` and `pki/tls/private` are not shared |
+  | `alternatives` | Debian's links for commands such as `awk` and `java` |
+  | `fonts`, `mime.types`, `magic`, `papersize`, `paperspecs`, `X11/rgb.txt` | Fonts, file types, paper sizes, and colour names |
+  | `ImageMagick-*`, `libreoffice`, `java`, `java-openjdk`, `java-*-openjdk`, `python3`, `python3.*` | Configuration these programs read from `/etc`, such as ImageMagick's security policy |
+  | `terminfo`, `inputrc`, `os-release`, `lsb-release`, `debian_version`, `alpine-release`, `arch-release`, `fedora-release`, `redhat-release`, `system-release`, `mtab` | Terminals, the distribution's name, and the mount table |
+
+  A symlink among them stays a symlink and shows only what its target already shares. Anything else under `/etc`, such as `/etc/myapp/` or a cloud credential a container mounts there, does not exist in the sandbox.
+* `/run/NetworkManager`, `/run/resolvconf`, and `/run/systemd/resolve`, where `/etc/resolv.conf` usually points. Without network, the gem hides `/run/systemd/resolve`, which also holds systemd-resolved's socket.
+* An empty private `/tmp`, and private `/dev` and `/proc`.
+
+Before each run, the gem looks for files this user can read and other users cannot, the shape of a secret mounted for your application, in every path above, and raises `MXC::UnsupportedError` (`code: :private_files_shared`) naming them instead of starting. Move such files out, for example to `/run/secrets`, or hide them with `denied`. The shared entries under `/etc`, and anything mounted beneath the system paths, are checked on every run. The rest of the system paths come from the image or the distribution, so they are walked once per process: about 0.2 seconds in a slim Debian image, and a few seconds on a desktop with 470,000 files under `/usr`.
+
+The check cannot tell a secret that other users can also read from any other file. A key copied into an image with Docker's default `COPY`, owned by root and readable by everyone, is shared like the rest of `/usr/share`.
+
+On macOS, Seatbelt shares the system's programs and libraries and all of `/etc`, which only an administrator can change on a Mac. There is no writable temporary directory, so give the command a writable one and point `TMPDIR` at it with `env`.
+
+### More of `/etc`
+
+Share one more file by naming it:
+
+```ruby
+MXC.sandbox.with_readable("/etc/gitconfig")
+```
+
+To share all of the host's `/etc`, say so with `system_config`. The command can then read everything this user can read there:
+
+```ruby
+MXC.sandbox.with_system_config(:all).with_denied("/etc/google-cloud")
+
+class LegacySandbox < MXC::Sandbox
+  system_config :all
+end
+```
+
+`denied` paths still hide what they name. `/etc` itself, or `/`, as a `readable` or `writable` path raises `ArgumentError`, so sharing all of `/etc` is always this setting. `with_system_config(nil)` goes back to `:minimal`, and `inspect` shows `system_config=:all` when it is on.
+
+### Granting and hiding paths
 
 Grant access with three settings. Each takes Strings or Pathnames, accepts several paths at once, and adds to what is already there:
 
@@ -41,7 +94,7 @@ sandbox = MXC.sandbox
 
 * `readable` paths can be read but not changed.
 * `writable` paths can be read and changed, and the changes reach your machine.
-* `denied` paths are hidden, even when they sit inside a readable or writable path.
+* `denied` paths are hidden, even when they sit inside a readable or writable path, and when they are part of the system paths above. A denied path that does not exist is skipped, unless it is inside a writable path, where the command could create it: it stays hidden there.
 
 A path that is both readable and writable is writable, whichever you added first, so a subclass can make a parent's readable path writable. A readable path inside a writable one stays read-only, except on Landlock, which refuses it. The two must name the same path once expanded: `/tmp/x` and `/private/tmp/x` on macOS, or a path and a symlink to it, are different paths here, and MXC keeps them read-only.
 
@@ -256,7 +309,7 @@ The same policy is enforced differently, and some of it is refused rather than w
 
 * **No network.** Landlock cannot tell one address from another, so it could only allow the whole host network, including your machine's loopback and inbound connections. The gem does not offer that: `network: true` and `allow:` raise `MXC::UnsupportedError`, and `MXC.supports?(:network)` is `false` where sandboxes run on Landlock. Without network, the command cannot create network sockets at all.
 * **Denied paths only outside grants.** Landlock grants whole directory trees and cannot take part of one back, so a `denied` path inside a `readable` or `writable` one raises `MXC::UnsupportedError`. Grant the paths beside it instead.
-* **The host's filesystem layout.** The command sees the real `/tmp` and `/dev` rather than private ones, with access only to what the policy grants, plus a private `TMPDIR`. There is no private `/dev/shm`, so POSIX semaphores, and with them Python's `multiprocessing` locks, fail with `Permission denied`.
+* **The host's filesystem layout.** The command sees the real `/tmp`, `/dev`, and `/etc` rather than private ones, with access only to what the policy grants, plus a private `TMPDIR`. Entries under `/etc` outside the list above exist but cannot be opened. There is no private `/dev/shm`, so POSIX semaphores, and with them Python's `multiprocessing` locks, fail with `Permission denied`.
 * **No metadata changes by name.** Landlock decides who may read, write, and run files, not who may change their metadata, so MXC refuses permission, owner, timestamp, and extended attribute changes by path, even in `writable` paths: `chmod +x build/tool`, `chown`, and `touch` of an existing file you may only read fail with `Operation not permitted`. Changes through a file the command opened still work, so `touch` of a file it may write or a new file works, and a program can set a file's mode when it creates it or with `fchmod`. A command can still see whether a path outside the policy exists.
 * **A directory it cannot read** is still where the command starts, as on Seatbelt. Bubblewrap refuses to start there.
 
@@ -298,4 +351,5 @@ sandbox.timeout  # => 30
 sandbox.backend  # => :auto
 sandbox.limits   # => { cpu_time: 120, memory: 2147483648 }
 sandbox.priority # => :low
+sandbox.system_config # => :minimal
 ```

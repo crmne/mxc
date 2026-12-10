@@ -49,7 +49,9 @@ module SandboxHelpers
       captured = [line, request]
       outcome
     }) do
-      MXC::Preflight.stub(:check!, nil) { sandbox.run(*command.empty? ? ['true'] : command) }
+      MXC::Preflight.stub(:check!, nil) do
+        MXC::SharedFiles.stub(:problem, nil) { sandbox.run(*command.empty? ? ['true'] : command) }
+      end
     end
     captured
   end

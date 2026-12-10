@@ -535,5 +535,69 @@ module MXC
     def test_macros_return_nil
       assert_nil Class.new(MXC::Sandbox).readable('a')
     end
+
+    def test_system_config_is_minimal_unless_all_is_asked_for
+      assert_equal :minimal, MXC.sandbox.system_config
+      assert_equal :all, MXC.sandbox.with_system_config(:all).system_config
+      assert_equal :all, Sandbox.new(system_config: 'all').system_config
+      assert_equal :minimal, MXC.sandbox.with_system_config(:all).with_system_config(nil).system_config
+      assert_raises(ArgumentError) { MXC.sandbox.with_system_config(:everything) }
+
+      sandbox_class = Class.new(Sandbox) { system_config :all }
+
+      assert_equal :all, sandbox_class.new.system_config
+      assert_includes sandbox_class.new.inspect, 'system_config=:all'
+      refute_includes MXC.sandbox.inspect, 'system_config'
+    end
+
+    def test_only_system_config_all_shares_the_whole_of_etc
+      on_linux do
+        _, minimal = capture_request(MXC.sandbox)
+        _, all = capture_request(MXC.sandbox.with_system_config(:all).with_denied('/etc/google-cloud'))
+
+        refute_includes minimal[:readonly], '/etc'
+        assert_includes all[:readonly], '/etc'
+        assert_includes all[:denied], '/etc/google-cloud'
+      end
+    end
+
+    def test_a_readable_or_writable_path_holding_all_of_etc_is_refused
+      on_linux do
+        sandboxes = [MXC.sandbox.with_readable('/etc'), MXC.sandbox.with_readable('/'),
+                     MXC.sandbox.with_writable('/etc/')]
+        sandboxes.each do |sandbox|
+          error = assert_raises(ArgumentError) { capture_request(sandbox) }
+          assert_includes error.message, 'with_system_config(:all)'
+        end
+        _, request = capture_request(MXC.sandbox.with_readable('/etc/gitconfig'))
+
+        assert_includes request[:readonly], '/etc/gitconfig'
+      end
+    end
+
+    def test_a_private_file_in_a_shared_path_stops_the_run
+      problem = UnsupportedError.new('private', code: :private_files_shared)
+      on_linux do
+        SharedFiles.stub(:problem, problem) do
+          assert_raises(UnsupportedError) do
+            MXC::Native.stub(:run, ->(*) { flunk 'the sandbox must not start' }) do
+              MXC::Preflight.stub(:check!, nil) { MXC.sandbox.run('true') }
+            end
+          end
+          refute_predicate MXC::Preflight.stub(:problem, nil) { MXC.sandbox.availability }, :supported?
+        end
+        checked = []
+        SharedFiles.stub(:problem, ->(root, **options) { checked.push([root, options[:denied]]) && nil }) do
+          MXC::Native.stub(:run, ->(*) { outcome }) do
+            MXC::Preflight.stub(:check!, nil) do
+              MXC.sandbox.with_system_config(:all).run('true')
+              MXC.sandbox.with_denied('/usr/share/app/key').run('true')
+            end
+          end
+        end
+
+        assert_equal [[nil, []], ['/etc', ['/usr/share/app/key']]], checked
+      end
+    end
   end
 end

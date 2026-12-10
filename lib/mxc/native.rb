@@ -8,6 +8,7 @@ end
 
 module MXC
   module Native # :nodoc:
+    SHARED_ETC.each(&:freeze).freeze
     UNSUPPORTED_CODES = %i[backend_unavailable unsupported_containment].freeze
     BACKEND_NAMES = { processcontainer: :process_container }.freeze
     MISSING_BUBBLEWRAP = /bwrap\) is not installed/

@@ -248,6 +248,7 @@ In Kamal, add them to the job role's `options`:
 
 ## Residual risks
 
+* **Secrets the container mounts.** The application and its sandboxes run as the same user, so a sandbox can read every file that user can in the paths it shares. Mount credentials, such as a cloud service account key or Docker and Kubernetes secrets, outside every shared path: `/run/secrets` is never shared, `/etc` is shared only in part, and the gem refuses to run while a file only the application's user can read sits in the part it shares. Never share `/etc` whole with `system_config :all` in such a container. [Policies]({% link _guides/policies.md %}#filesystem) lists what a sandbox shares.
 * **User namespaces for the worker.** Any process in the job container that is not inside an MXC sandbox can create user namespaces and reach the kernel code behind them. Kernel bugs reachable this way are found regularly. The worker is trusted code but large, and LLM-driven tool calls widen what can steer it. Keep the host kernel patched.
 * **Sandboxed code runs under Docker's profile plus the filter.** It cannot create user namespaces, has no capabilities (`CapEff: 0`, `NoNewPrivs: 1`), and gets no `/sys`. It can still reach every syscall Docker's default profile allows.
 * **Process visibility (option B).** Sandboxed code can list container processes and read their command lines. Do not put secrets in command lines.

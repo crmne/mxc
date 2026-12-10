@@ -30,8 +30,8 @@ module MXC
   class Sandbox
     BACKENDS = %i[auto bubblewrap landlock seatbelt process_container].freeze # :nodoc:
     LANDLOCK_FALLBACK = /runs on Landlock instead/ # :nodoc:
-    OPTIONS = %i[readable writable denied libraries libraries_of network env directory timeout backend limits
-                 priority].freeze # :nodoc:
+    OPTIONS = %i[readable writable denied system_config libraries libraries_of network env directory timeout backend
+                 limits priority].freeze # :nodoc:
     HOST_RESOLVER_SOCKETS = %w[/run/systemd/resolve].freeze # :nodoc:
     WINDOWS_ENV = %w[SYSTEMROOT WINDIR SYSTEMDRIVE COMSPEC PATHEXT PATH LOCALAPPDATA TEMP TMP
                      PROCESSOR_ARCHITECTURE NUMBER_OF_PROCESSORS OS].freeze # :nodoc:
@@ -41,8 +41,8 @@ module MXC
     PRIORITIES = { normal: nil, low: 'low', lowest: 'idle' }.freeze # :nodoc:
     MEGABYTE = 1024 * 1024 # :nodoc:
     DEFAULTS = {
-      readable: [], writable: [], denied: [], libraries: true, libraries_of: [], env: {}, network: false,
-      directory: nil, timeout: nil, backend: nil, limits: {}, priority: nil
+      readable: [], writable: [], denied: [], system_config: :minimal, libraries: true, libraries_of: [], env: {},
+      network: false, directory: nil, timeout: nil, backend: nil, limits: {}, priority: nil
     }.freeze # :nodoc:
 
     class << self
@@ -54,6 +54,9 @@ module MXC
 
       # Adds paths every instance hides, even inside readable or writable paths.
       def denied(*paths) = configure { |sandbox| sandbox.with_denied(*paths) }
+
+      # Sets how much of the host's system configuration every instance shares. See #with_system_config.
+      def system_config(scope) = configure { |sandbox| sandbox.with_system_config(scope) }
 
       # Adds programs and libraries whose shared libraries every instance can load.
       # Takes the same arguments as #with_libraries_of.
@@ -143,6 +146,10 @@ module MXC
     # Returns the paths hidden from the command, as given.
     def denied = @settings[:denied].dup.freeze
 
+    # Returns how much of the host's system configuration the command shares: <tt>:minimal</tt>,
+    # the default, or <tt>:all</tt>.
+    def system_config = @settings[:system_config]
+
     # Returns the programs and libraries whose shared libraries the command can load, as given.
     def libraries_of = @settings[:libraries_of].dup.freeze
 
@@ -187,6 +194,21 @@ module MXC
     def with_denied(*paths)
       add_paths(:denied, paths)
     end
+
+    # Sets how much of the host's system configuration in <tt>/etc</tt> the command shares on Linux.
+    #
+    # <tt>:minimal</tt>, the default, shares only the files programs need to start, resolve
+    # names, check certificates, and find fonts, listed in the Policies guide. Nothing else
+    # under <tt>/etc</tt> exists in the sandbox. <tt>:all</tt> shares the whole of the
+    # host's <tt>/etc</tt>, including whatever this user can read there, such as credentials
+    # a container mounts for your application. #denied paths still hide what they name.
+    # +nil+ resets it to <tt>:minimal</tt>.
+    #
+    #   sandbox.with_system_config(:all).with_denied("/etc/google-cloud")
+    #
+    # On macOS, Seatbelt reads the system's <tt>/etc</tt> either way. On Windows this
+    # setting changes nothing.
+    def with_system_config(scope) = tap { @settings[:system_config] = SharedFiles.scope(scope) }
 
     # Adds programs and libraries whose shared libraries the command loads, such as the
     # extensions an interpreter opens. On macOS, the command can read those library files,
@@ -353,7 +375,8 @@ module MXC
     # Returns the Availability of this sandbox on this host, with the reason and
     # remediation when it cannot run.
     def availability
-      problem = Preflight.problem(network:, denied:, resources:, backend:)
+      problem = Preflight.problem(network:, denied:, resources:, backend:) ||
+                SharedFiles.problem_for(system_config:, denied: expand(denied))
       host = MXC.availability(backend:) unless problem
       problem ||= Preflight.problem(network:, backend: :landlock) if host&.runs_on == :landlock
       return host unless problem
@@ -365,7 +388,7 @@ module MXC
       resources = " limits=#{limits.inspect} priority=#{priority.inspect}" if self.resources
       "#<#{self.class.name || 'MXC::Sandbox'} backend=#{backend.inspect} network=#{network.inspect} " \
         "readable=#{readable.inspect} writable=#{writable.inspect} timeout=#{timeout.inspect}#{resources}" \
-        "#{libraries_inspect}>"
+        "#{' system_config=:all' if system_config == :all}#{libraries_inspect}>"
     end
 
     protected
@@ -471,12 +494,16 @@ module MXC
 
     def request(arguments)
       Preflight.check!(network:, denied:, resources:, backend:)
+      readonly = expand(readable)
       readwrite = expand(writable)
+      hidden = expand(denied)
+      SharedFiles.check!(readonly + readwrite, system_config:, denied: hidden)
+
       {
         # MXC resolves a path in both lists to read-only.
-        readonly: (expand(readable) | library_files(arguments)) - readwrite,
+        readonly: (readonly | library_files(arguments) | SharedFiles.grants(system_config)) - readwrite,
         readwrite:,
-        denied: expand(denied) | hidden_resolver_sockets,
+        denied: hidden | hidden_resolver_sockets,
         environment:,
         working_directory:,
         timeout_ms: timeout && [(timeout.to_f * 1000).ceil, MAX_TIMEOUT_MS].min,
