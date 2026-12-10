@@ -12,8 +12,9 @@ crate-type = ["cdylib"]
 [dependencies]
 magnus = "0.8.2"
 # A fork of mxc-sdk 1.0.0 that adds resource limits (microsoft/mxc#1498) and
-# a Landlock backend (microsoft/mxc#1494), until MXC releases them.
-mxc-sdk = { git = "https://github.com/crmne/microsoft-mxc", rev = "d7ba62b299fbcd7bdd4d7876cefcd68ada9a469b" }
+# a Landlock backend (microsoft/mxc#1494), and shares only listed /etc
+# entries with Linux sandboxes (branch etc-allowlist), until MXC releases them.
+mxc-sdk = { git = "https://github.com/crmne/microsoft-mxc", rev = "ab6f8d0fbb14271b6f5ae2a176ef0a60186d3233" }
 rb-sys = { version = "0.9.130", features = ["stable-api-compiled-fallback"] }
 serde_json = "1"
 
