@@ -551,6 +551,7 @@ module MXC
     end
 
     def test_only_system_config_all_shares_the_whole_of_etc
+      skip 'Linux paths need a POSIX host: Windows expands /etc to a drive' if Gem.win_platform?
       on_linux do
         _, minimal = capture_request(MXC.sandbox)
         _, all = capture_request(MXC.sandbox.with_system_config(:all).with_denied('/etc/google-cloud'))
@@ -562,6 +563,7 @@ module MXC
     end
 
     def test_a_readable_or_writable_path_holding_all_of_etc_is_refused
+      skip 'Linux paths need a POSIX host: Windows expands /etc to a drive' if Gem.win_platform?
       on_linux do
         sandboxes = [MXC.sandbox.with_readable('/etc'), MXC.sandbox.with_readable('/'),
                      MXC.sandbox.with_writable('/etc/')]
@@ -576,6 +578,7 @@ module MXC
     end
 
     def test_a_private_file_in_a_shared_path_stops_the_run
+      skip 'Linux paths need a POSIX host: Windows expands /etc to a drive' if Gem.win_platform?
       problem = UnsupportedError.new('private', code: :private_files_shared)
       on_linux do
         SharedFiles.stub(:problem, problem) do
