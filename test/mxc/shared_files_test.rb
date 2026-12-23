@@ -51,6 +51,15 @@ module MXC
       assert_equal %w[fonts/conf.d/private.conf ssl/certs/server.key], found.sort
     end
 
+    def test_a_link_to_a_missing_file_holds_nothing_private
+      write 'ssl/certs/server.key', 0o600
+      FileUtils.mkdir_p(File.join(@etc, 'default'))
+      File.symlink('../locale.conf', File.join(@etc, 'default/locale'))
+
+      assert_includes SharedFiles.etc_entries(@etc), File.join(@etc, 'default/locale')
+      assert_equal [File.join(@etc, 'ssl/certs/server.key')], SharedFiles.private_files(@etc)
+    end
+
     def test_the_problem_names_the_files_and_says_what_to_do
       write 'passwd', 0o644
 

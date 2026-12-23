@@ -39,7 +39,7 @@ module MXC
     def private_files(root = ETC)
       return [] unless root
 
-      etc_entries(root).flat_map { |entry| PrivateFiles.within(entry) }.uniq
+      etc_entries(root).select { |entry| File.exist?(entry) }.flat_map { |entry| PrivateFiles.within(entry) }.uniq
     end
 
     # Returns the private files in the system trees. The trees come from the image or
