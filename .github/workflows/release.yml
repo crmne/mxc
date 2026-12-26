@@ -30,7 +30,7 @@ jobs:
           fetch-depth: 0
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
       - name: Check tag, version, branch and notes
         id: version
         env:
@@ -95,7 +95,7 @@ jobs:
           ref: ${{ needs.validate.outputs.commit }}
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
       - id: cross-gem
         uses: oxidize-rb/actions/cross-gem@v1
         with:
@@ -117,7 +117,7 @@ jobs:
           ref: ${{ needs.validate.outputs.commit }}
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
       - run: gem build mxc.gemspec --output "mxc-${{ needs.validate.outputs.version }}.gem"
       - uses: actions/upload-artifact@v4
         with:
@@ -136,7 +136,7 @@ jobs:
     steps:
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
       - uses: actions/download-artifact@v4
         with:
           pattern: gem-*
